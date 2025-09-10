@@ -210,13 +210,13 @@ func publishDiscoveryConfig() {
 }
 
 func main() {
-	var port int
-	flag.IntVar(&port, "port", 8080, "Port for HTTP server")
+	var port string
+	flag.StringVar(&port, "port", ":8080", "Port for HTTP server")
 	flag.Parse()
 
 	mqttClient = connectMQTT()
 	publishDiscoveryConfig()
 	http.HandleFunc("/sensor", sensorHandler)
-	log.Printf("Listening on :%d", port)
-	log.Fatal(http.ListenAndServe(fmt.Sprintf(":%d", port), nil))
+	log.Printf("Listening on %s", port)
+	log.Fatal(http.ListenAndServe(port, nil))
 }
