@@ -1,0 +1,35 @@
+# Binaries
+main
+*.exe
+*.out
+*.test
+
+# Build and dependency directories
+bin/
+obj/
+
+# Go modules
+vendor/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# IDE/editor files
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Env files
+.env
+
+# Coverage
+coverage*
+*.coverprofile
+
+# Misc
+*.bak
