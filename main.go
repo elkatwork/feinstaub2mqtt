@@ -2,23 +2,75 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 )
 
-// SensorData represents the expected JSON payload from sensors
-// You can extend this struct as needed
-// Example: {"temperature": 23.2, "humidity": 43.7}
+// SensorData represents the internal structure for Home Assistant and MQTT
+// All fields are optional and will be omitted if not present
+// PM2.5 and PM10 are mapped from SDS_P2 and SDS_P1, respectively
 type SensorData struct {
 	Temperature float64 `json:"temperature,omitempty"`
 	Humidity    float64 `json:"humidity,omitempty"`
 	PM25        float64 `json:"pm25,omitempty"`
 	PM10        float64 `json:"pm10,omitempty"`
+}
+
+// LuftdatenPayload matches the incoming JSON from Luftdaten/Feinstaubsensor
+// Only the fields we care about are included
+// Example:
+//
+//	{
+//	  "esp8266id": "...",
+//	  "software_version": "...",
+//	  "sensordatavalues": [
+//	    {"value_type": "SDS_P1", "value": "8.63"},
+//	    {"value_type": "temperature", "value": "19.82"},
+//	    ...
+//	  ]
+//	}
+type LuftdatenPayload struct {
+	Sensordatavalues []struct {
+		ValueType string `json:"value_type"`
+		Value     string `json:"value"`
+	} `json:"sensordatavalues"`
+}
+
+// parseLuftdatenPayload extracts SensorData from LuftdatenPayload
+func parseLuftdatenPayload(payload *LuftdatenPayload) SensorData {
+	var data SensorData
+	for _, v := range payload.Sensordatavalues {
+		switch v.ValueType {
+		case "temperature":
+			if f, err := parseFloat(v.Value); err == nil {
+				data.Temperature = f
+			}
+		case "humidity":
+			if f, err := parseFloat(v.Value); err == nil {
+				data.Humidity = f
+			}
+		case "SDS_P1": // PM10
+			if f, err := parseFloat(v.Value); err == nil {
+				data.PM10 = f
+			}
+		case "SDS_P2": // PM2.5
+			if f, err := parseFloat(v.Value); err == nil {
+				data.PM25 = f
+			}
+		}
+	}
+	return data
+}
+
+func parseFloat(s string) (float64, error) {
+	return strconv.ParseFloat(s, 64)
 }
 
 var mqttClient mqtt.Client
@@ -30,27 +82,27 @@ func sensorHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var data SensorData
+	var payload LuftdatenPayload
 	decoder := json.NewDecoder(r.Body)
-	err := decoder.Decode(&data)
+	err := decoder.Decode(&payload)
 	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		fmt.Fprintf(w, "Invalid JSON: %v", err)
 		return
 	}
 
+	data := parseLuftdatenPayload(&payload)
 	log.Printf("Received sensor data: %+v", data)
 
 	// Publish to MQTT
-	payload, err := json.Marshal(data)
+	mqttPayload, err := json.Marshal(data)
 	if err != nil {
 		log.Printf("Failed to marshal sensor data: %v", err)
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
-
 	topic := "homeassistant/sensor/feinstaub/state"
-	token := mqttClient.Publish(topic, 1, true, payload)
+	token := mqttClient.Publish(topic, 1, true, mqttPayload)
 	if token.WaitTimeout(5*time.Second) && token.Error() != nil {
 		log.Printf("Failed to publish to MQTT: %v", token.Error())
 		w.WriteHeader(http.StatusInternalServerError)
@@ -158,10 +210,13 @@ func publishDiscoveryConfig() {
 }
 
 func main() {
+	var port int
+	flag.IntVar(&port, "port", 8080, "Port for HTTP server")
+	flag.Parse()
+
 	mqttClient = connectMQTT()
 	publishDiscoveryConfig()
 	http.HandleFunc("/sensor", sensorHandler)
-	port := 8080
 	log.Printf("Listening on :%d", port)
 	log.Fatal(http.ListenAndServe(fmt.Sprintf(":%d", port), nil))
 }
